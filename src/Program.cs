@@ -47,6 +47,7 @@ internal sealed class IndicatorApplication : ApplicationContext
             pause.Click+=delegate {
                 pause.Checked=!pause.Checked;
                 if(pause.Checked) keyboards.Restore(Native.LogicalFlags());
+                Log("Manual pause="+pause.Checked);
                 force=true;
             };
             startup.Click+=delegate {
@@ -77,14 +78,14 @@ internal sealed class IndicatorApplication : ApplicationContext
     private void OnMessage(int message,IntPtr parameter)
     {
         if(message==0x2B1) { // WM_WTSSESSION_CHANGE
-            if(parameter.ToInt32()==7) { locked=true; keyboards.Restore(Native.LogicalFlags()); }
-            if(parameter.ToInt32()==8) { locked=false; force=true; nextRefresh=DateTime.MinValue; }
+            if(parameter.ToInt32()==7) { locked=true; keyboards.Restore(Native.LogicalFlags()); Log("Session locked; normal LEDs requested"); }
+            if(parameter.ToInt32()==8) { locked=false; force=true; nextRefresh=DateTime.MinValue; Log("Session unlocked"); }
         }
         if(message==0x218) { // WM_POWERBROADCAST
-            if(parameter.ToInt32()==4) { sleeping=true; keyboards.Restore(Native.LogicalFlags()); }
-            if(parameter.ToInt32()==7 || parameter.ToInt32()==18) { sleeping=false; force=true; nextRefresh=DateTime.MinValue; }
+            if(parameter.ToInt32()==4) { sleeping=true; keyboards.Restore(Native.LogicalFlags()); Log("Suspend; normal LEDs requested"); }
+            if(parameter.ToInt32()==7 || parameter.ToInt32()==18) { sleeping=false; force=true; nextRefresh=DateTime.MinValue; Log("Resume event="+parameter.ToInt32()); }
         }
-        if(message==0x219) { nextRefresh=DateTime.MinValue; force=true; } // WM_DEVICECHANGE
+        if(message==0x219) { nextRefresh=DateTime.MinValue; force=true; Log("Device change event="+parameter.ToInt32()); } // WM_DEVICECHANGE
     }
     private void Tick()
     {

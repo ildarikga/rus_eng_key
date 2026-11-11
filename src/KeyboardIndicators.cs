@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
 internal sealed class KeyboardIndicators : IDisposable
@@ -38,26 +37,23 @@ internal sealed class KeyboardIndicators : IDisposable
     {
         var present=new HashSet<string>();
         int failed=0;
-        using(RegistryKey key=Registry.LocalMachine.OpenSubKey(@"HARDWARE\DEVICEMAP\KeyboardClass")) {
-            if(key==null) throw new InvalidOperationException("KeyboardClass mapping unavailable");
-            foreach(string name in key.GetValueNames()) {
-                present.Add(name);
-                if(devices.ContainsKey(name)) continue;
-                SafeFileHandle handle=Native.CreateFile(@"\\?\GLOBALROOT"+name,0,3,IntPtr.Zero,3,0,IntPtr.Zero);
-                if(handle.IsInvalid) {
-                    int error=Marshal.GetLastWin32Error(); handle.Dispose();
-                    // Registry can retain names for devices no longer present.
-                    if(error!=2 && error!=3) failed++;
-                    continue;
-                }
-                byte[] data=new byte[4]; uint returned;
-                if(!Native.DeviceIoControl(handle,Native.QueryIndicators,IntPtr.Zero,0,data,4,out returned,IntPtr.Zero) || returned!=4) {
-                    handle.Dispose(); failed++; continue;
-                }
-                var device=new Device {Name=name,Handle=handle,Unit=BitConverter.ToUInt16(data,0),ExtraFlags=(ushort)(BitConverter.ToUInt16(data,2)&~7)};
-                devices.Add(name,device);
-                log("Device connected: "+name);
+        foreach(string name in Native.KeyboardNames()) {
+            present.Add(name);
+            if(devices.ContainsKey(name)) continue;
+            SafeFileHandle handle=Native.CreateFile(@"\\?\GLOBALROOT"+name,0,3,IntPtr.Zero,3,0,IntPtr.Zero);
+            if(handle.IsInvalid) {
+                int error=Marshal.GetLastWin32Error(); handle.Dispose();
+                // Registry can retain names for devices no longer present.
+                if(error!=2 && error!=3) failed++;
+                continue;
             }
+            byte[] data=new byte[4]; uint returned;
+            if(!Native.DeviceIoControl(handle,Native.QueryIndicators,IntPtr.Zero,0,data,4,out returned,IntPtr.Zero) || returned!=4) {
+                handle.Dispose(); failed++; continue;
+            }
+            var device=new Device {Name=name,Handle=handle,Unit=BitConverter.ToUInt16(data,0),ExtraFlags=(ushort)(BitConverter.ToUInt16(data,2)&~7)};
+            devices.Add(name,device);
+            log("Device connected: "+name);
         }
         foreach(string name in new List<string>(devices.Keys)) {
             if(present.Contains(name)) continue;

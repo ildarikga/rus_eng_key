@@ -1,3 +1,4 @@
 dist/
 probe/*.exe
 probe/*.log
+tests/bin/

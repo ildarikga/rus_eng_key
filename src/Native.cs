@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using Microsoft.Win32;
 
 internal static class Native
 {
@@ -14,6 +15,14 @@ internal static class Native
     [DllImport("wtsapi32.dll",SetLastError=true)] internal static extern bool WTSRegisterSessionNotification(IntPtr window,uint flags);
     [DllImport("wtsapi32.dll")] internal static extern bool WTSUnRegisterSessionNotification(IntPtr window);
     [DllImport("user32.dll")] internal static extern bool DestroyIcon(IntPtr icon);
+
+    internal static string[] KeyboardNames()
+    {
+        using(RegistryKey key=Registry.LocalMachine.OpenSubKey(@"HARDWARE\DEVICEMAP\KeyboardClass")) {
+            if(key==null) throw new InvalidOperationException("KeyboardClass mapping unavailable");
+            return key.GetValueNames();
+        }
+    }
 
     internal static int LogicalFlags()
     {
