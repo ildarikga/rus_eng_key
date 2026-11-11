@@ -1,0 +1,3 @@
+dist/
+probe/*.exe
+probe/*.log
