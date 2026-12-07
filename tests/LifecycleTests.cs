@@ -18,6 +18,51 @@ internal static class LifecycleTests
     private static ushort Last { get { return Native.Writes[Native.Writes.Count-1]; } }
     private static void Tick() { Call("Tick"); }
     private static void Event(int message,int value) { Call("OnMessage",message,new IntPtr(value)); }
+    private static void CheckSessionTransitions()
+    {
+        Native.SecondDevice=false; Native.SecondFails=false;
+        Native.ConsoleSession=false;
+        int opens=Native.OpenAttempts, writes=Native.Writes.Count;
+        using(var stop=new EventWaitHandle(false,EventResetMode.ManualReset))
+        using(app=new IndicatorApplication(0,null,stop)) {
+            Tick();
+            Expect(Native.OpenAttempts==opens,"Starting in RDP does not open keyboard devices");
+            Event(0x2B1,3); Event(0x2B1,8); Tick();
+            Expect(Native.OpenAttempts==opens && Native.Writes.Count==writes,"RDP connect and unlock do not access keyboard devices");
+
+            Native.ConsoleSession=true; Event(0x2B1,1); Tick();
+            Expect(Native.OpenAttempts==opens,"Console handover waits for local unlock before opening hardware");
+            Event(0x2B1,8); Tick();
+            Expect(Field<KeyboardIndicators>("keyboards").Count==1,"Returning to console opens the local keyboard");
+            var oldHandle=Native.OpenedHandles[Native.OpenedHandles.Count-1];
+            writes=Native.Writes.Count;
+            // The disconnect notification can precede the active-console query changing.
+            Event(0x2B1,2);
+            Expect(oldHandle.IsClosed && Native.Writes.Count==writes,"Console disconnect closes handles without LED writes");
+            opens=Native.OpenAttempts; Tick();
+            Expect(Native.OpenAttempts==opens,"Disconnect stays inactive while the console query still reports the old session");
+            Native.ConsoleSession=false; Native.SecondDevice=true;
+            opens=Native.OpenAttempts;
+            Event(0x2B1,3); Event(0x2B1,8); Event(0x219,7); Tick();
+            Event(0x2B1,4); Event(0x2B1,7); Event(0x218,4); Event(0x218,18); Tick();
+            var pause=Field<ToolStripMenuItem>("pause"); pause.PerformClick();
+            Expect(Native.OpenAttempts==opens && Native.Writes.Count==writes,"RDP lifecycle and manual pause never access keyboard devices");
+
+            Native.SecondDevice=false; Native.ConsoleSession=true;
+            Event(0x2B1,1); Event(0x2B1,8); Tick();
+            Expect(Field<KeyboardIndicators>("keyboards").Count==1 && Native.Writes.Count==writes,"Console return preserves manual pause");
+            pause.PerformClick(); Tick();
+            Expect(Native.Writes.Count>writes && !Object.ReferenceEquals(oldHandle,Native.OpenedHandles[Native.OpenedHandles.Count-1]),"Console return uses a fresh keyboard handle");
+
+            // A missed notification must not keep hardware open in a remote session.
+            var current=Native.OpenedHandles[Native.OpenedHandles.Count-1];
+            Native.ConsoleSession=false; writes=Native.Writes.Count; Tick();
+            Expect(current.IsClosed && Native.Writes.Count==writes,"Timer releases hardware when the session is no longer local");
+            app.Dispose();
+            Expect(Native.Writes.Count==writes,"Exiting in RDP does not restore physical LEDs");
+        }
+        Native.ConsoleSession=true;
+    }
     [STAThread] private static int Main()
     {
         try {
@@ -59,6 +104,7 @@ internal static class LifecycleTests
 
                 Native.Logical=3; app.Dispose(); Expect(Last==0x8003,"Exit restores CURRENT logical state, not startup state");
             }
+            CheckSessionTransitions();
             Console.WriteLine("PASS: "+checks+" lifecycle checks; simulated Windows events, no real LED writes.");
             return 0;
         } catch(Exception error) { Console.WriteLine("FAIL: "+error); return 1; }

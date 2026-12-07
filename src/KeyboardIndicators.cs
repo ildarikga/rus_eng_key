@@ -73,5 +73,6 @@ internal sealed class KeyboardIndicators : IDisposable
         }
     }
     internal void Restore(int logical) { Apply(logical,(logical&1)!=0,true); }
-    public void Dispose() { foreach(Device device in devices.Values) device.Dispose(); devices.Clear(); }
+    internal void CloseDevices() { foreach(Device device in devices.Values) device.Dispose(); devices.Clear(); FailedCount=0; }
+    public void Dispose() { CloseDevices(); }
 }

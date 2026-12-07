@@ -11,6 +11,9 @@ internal static class Native
     internal static ushort Language=0x0419;
     internal static bool Connected=true;
     internal static bool SecondDevice, SecondFails;
+    internal static bool ConsoleSession=true;
+    internal static int OpenAttempts;
+    internal static readonly List<SafeFileHandle> OpenedHandles=new List<SafeFileHandle>();
     internal static readonly List<ushort> Writes=new List<ushort>();
     private static readonly Dictionary<IntPtr,int> handles=new Dictionary<IntPtr,int>();
     private static readonly HashSet<IntPtr> secondHandles=new HashSet<IntPtr>();
@@ -20,14 +23,18 @@ internal static class Native
     internal static string[] KeyboardNames() { return SecondDevice ? new[] {@"\Device\KeyboardClass0",@"\Device\KeyboardClass1"} : new[] {@"\Device\KeyboardClass0"}; }
     internal static int LogicalFlags() { return Logical; }
     internal static ushort LayoutLanguage() { return Language; }
+    internal static bool IsConsoleSession() { return ConsoleSession; }
     internal static bool WTSRegisterSessionNotification(IntPtr window,uint flags) { return true; }
     internal static bool WTSUnRegisterSessionNotification(IntPtr window) { return true; }
     internal static SafeFileHandle CreateFile(string path,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template)
     {
+        OpenAttempts++;
         if(!Connected) { SetLastError(2); return new SafeFileHandle(new IntPtr(-1),false); }
         var value=new IntPtr(nextHandle++); handles[value]=Generation;
         if(path.EndsWith("KeyboardClass1")) secondHandles.Add(value);
-        return new SafeFileHandle(value,false);
+        var handle=new SafeFileHandle(value,false);
+        OpenedHandles.Add(handle);
+        return handle;
     }
     internal static bool DeviceIoControl(SafeFileHandle file,uint code,IntPtr input,uint inputSize,byte[] output,uint outputSize,out uint returned,IntPtr overlapped)
     {

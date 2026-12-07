@@ -30,6 +30,7 @@ internal sealed class IndicatorApplication : ApplicationContext
     private readonly DateTime deadline;
     private DateTime nextRefresh=DateTime.MinValue;
     private bool locked, sleeping, disposed, force=true;
+    private bool consoleConnected, sessionDetached;
     private bool? russian;
     private string layoutName="?", lastStatus;
     private int lastLogical=-1;
@@ -41,12 +42,13 @@ internal sealed class IndicatorApplication : ApplicationContext
         deadline=seconds==0 ? DateTime.MaxValue : DateTime.UtcNow.AddSeconds(seconds);
         if(tracePath!=null) trace=new StreamWriter(tracePath,false) { AutoFlush=true };
         keyboards=new KeyboardIndicators(Log);
+        consoleConnected=Native.IsConsoleSession();
         try {
             status.Enabled=false;
             startup.Checked=StartupEnabled();
             pause.Click+=delegate {
                 pause.Checked=!pause.Checked;
-                if(pause.Checked) keyboards.Restore(Native.LogicalFlags());
+                if(pause.Checked) RestoreNormalLeds();
                 Log("Manual pause="+pause.Checked);
                 force=true;
             };
@@ -71,18 +73,42 @@ internal sealed class IndicatorApplication : ApplicationContext
             };
             timer.Start();
             Log("Started; testSeconds="+seconds+"; no injected input");
+            Log("Session="+Process.GetCurrentProcess().SessionId+" console="+consoleConnected);
         } catch { Dispose(); throw; }
     }
     private void Log(string text) { if(trace!=null) trace.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff")+" "+text); }
-    private bool Inactive { get { return pause.Checked || locked || sleeping; } }
+    private bool Inactive { get { return !consoleConnected || pause.Checked || locked || sleeping; } }
+    private void SetConsoleSession(bool connected)
+    {
+        if(consoleConnected==connected) return;
+        consoleConnected=connected;
+        if(!connected) keyboards.CloseDevices();
+        russian=null; layoutName="?"; lastLogical=-1;
+        force=true; nextRefresh=DateTime.MinValue;
+        Log("Console session="+connected+"; keyboards="+keyboards.Count);
+    }
+    private void RestoreNormalLeds()
+    {
+        SetConsoleSession(!sessionDetached && Native.IsConsoleSession());
+        if(consoleConnected) keyboards.Restore(Native.LogicalFlags());
+    }
     private void OnMessage(int message,IntPtr parameter)
     {
         if(message==0x2B1) { // WM_WTSSESSION_CHANGE
-            if(parameter.ToInt32()==7) { locked=true; keyboards.Restore(Native.LogicalFlags()); Log("Session locked; normal LEDs requested"); }
+            int change=parameter.ToInt32();
+            Log("Session event="+change);
+            // Release console hardware immediately; do not write LEDs during handover.
+            if(change==2 || change==3 || change==4 || change==6) {
+                sessionDetached=true; SetConsoleSession(false); return;
+            }
+            if(change==1 || change==8) sessionDetached=false;
+            if(change==1) locked=true; // Wait for the local unlock before reopening hardware.
+            SetConsoleSession(!sessionDetached && Native.IsConsoleSession());
+            if(change==7) { locked=true; RestoreNormalLeds(); Log("Session locked"); }
             if(parameter.ToInt32()==8) { locked=false; force=true; nextRefresh=DateTime.MinValue; Log("Session unlocked"); }
         }
         if(message==0x218) { // WM_POWERBROADCAST
-            if(parameter.ToInt32()==4) { sleeping=true; keyboards.Restore(Native.LogicalFlags()); Log("Suspend; normal LEDs requested"); }
+            if(parameter.ToInt32()==4) { sleeping=true; RestoreNormalLeds(); Log("Suspend"); }
             if(parameter.ToInt32()==7 || parameter.ToInt32()==18) { sleeping=false; force=true; nextRefresh=DateTime.MinValue; Log("Resume event="+parameter.ToInt32()); }
         }
         if(message==0x219) { nextRefresh=DateTime.MinValue; force=true; Log("Device change event="+parameter.ToInt32()); } // WM_DEVICECHANGE
@@ -90,25 +116,28 @@ internal sealed class IndicatorApplication : ApplicationContext
     private void Tick()
     {
         if(stop.WaitOne(0) || DateTime.UtcNow>=deadline) { ExitThread(); return; }
-        int logical=Native.LogicalFlags();
-        ushort language=Native.LayoutLanguage();
-        if(language!=0) {
-            bool current=(language & 0x3FF)==0x19;
-            if(russian!=current) { russian=current; force=true; }
-            layoutName=current ? "РУС" : ((language & 0x3FF)==9 ? "ENG" : "ДРУГ.");
+        SetConsoleSession(!sessionDetached && Native.IsConsoleSession());
+        if(consoleConnected) {
+            int logical=Native.LogicalFlags();
+            ushort language=Native.LayoutLanguage();
+            if(language!=0) {
+                bool current=(language & 0x3FF)==0x19;
+                if(russian!=current) { russian=current; force=true; }
+                layoutName=current ? "РУС" : ((language & 0x3FF)==9 ? "ENG" : "ДРУГ.");
+            }
+            if(!locked && !sleeping && DateTime.UtcNow>=nextRefresh) {
+                keyboards.Refresh(); nextRefresh=DateTime.UtcNow.AddSeconds(2);
+            }
+            if(logical!=lastLogical) force=true;
+            if(!Inactive && russian.HasValue) {
+                var elapsed=Stopwatch.StartNew();
+                keyboards.Apply(logical,russian.Value,force);
+                if(force) Log(String.Format("Apply layout={0} logical={1} ScrollLED={2} devices={3} writeMs={4:F2}",layoutName,logical,russian.Value ? 1 : 0,keyboards.Count,elapsed.Elapsed.TotalMilliseconds));
+                force=false;
+            }
+            lastLogical=logical;
         }
-        if(DateTime.UtcNow>=nextRefresh) {
-            keyboards.Refresh(); nextRefresh=DateTime.UtcNow.AddSeconds(2);
-        }
-        if(logical!=lastLogical) force=true;
-        if(!Inactive && russian.HasValue) {
-            var elapsed=Stopwatch.StartNew();
-            keyboards.Apply(logical,russian.Value,force);
-            if(force) Log(String.Format("Apply layout={0} logical={1} ScrollLED={2} devices={3} writeMs={4:F2}",layoutName,logical,russian.Value ? 1 : 0,keyboards.Count,elapsed.Elapsed.TotalMilliseconds));
-            force=false;
-        }
-        lastLogical=logical;
-        string mode=Inactive ? "пауза" : keyboards.Count==0 ? "нет доступа" : "работает";
+        string mode=!consoleConnected ? "другой сеанс" : Inactive ? "пауза" : keyboards.Count==0 ? "нет доступа" : "работает";
         string info=String.Format("{0} · {1} · клавиатур: {2}{3}",layoutName,mode,keyboards.Count,keyboards.FailedCount>0 ? " · ошибки" : "");
         if(info!=lastStatus) {
             lastStatus=info; status.Text=info;
@@ -151,7 +180,7 @@ internal sealed class IndicatorApplication : ApplicationContext
         if(disposed) return; disposed=true;
         if(disposing) {
             timer.Stop(); timer.Dispose();
-            try { keyboards.Restore(Native.LogicalFlags()); Log("Normal LEDs requested on exit"); }
+            try { RestoreNormalLeds(); Log("Exit; console="+consoleConnected); }
             catch(Exception error) { Log("Restore failed: "+error.Message); }
             keyboards.Dispose();
             Native.WTSUnRegisterSessionNotification(window.Handle); window.Dispose();

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using Microsoft.Win32;
@@ -6,6 +7,9 @@ using Microsoft.Win32;
 internal static class Native
 {
     internal const uint QueryIndicators=0xB0040, SetIndicators=0xB0008;
+    private static readonly uint sessionId=unchecked((uint)Process.GetCurrentProcess().SessionId);
+    [DllImport("kernel32.dll")] private static extern uint WTSGetActiveConsoleSessionId();
+    internal static bool IsConsoleSession() { return WTSGetActiveConsoleSessionId()==sessionId; }
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] internal static extern SafeFileHandle CreateFile(string path,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
     [DllImport("kernel32.dll",SetLastError=true)] internal static extern bool DeviceIoControl(SafeFileHandle file,uint code,IntPtr input,uint inputSize,byte[] output,uint outputSize,out uint returned,IntPtr overlapped);
     [DllImport("user32.dll")] internal static extern short GetKeyState(int key);
